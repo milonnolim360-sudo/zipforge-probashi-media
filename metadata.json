@@ -1,0 +1,6 @@
+{
+  "name": "Probashi Media",
+  "description": "3D social network and real-time Messenger app with photo and video uploads.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
