@@ -15,10 +15,6 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    function isAppAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'mdrafiksardar092@gmail.com';
-    }
-
     function incoming() {
       return request.resource.data;
     }
@@ -161,16 +157,6 @@ service cloud.firestore {
         && data.mediaType in ['none', 'image', 'video']
         && ((data.mediaType == 'none' && data.text.size() >= 1 && data.mediaUrl.size() == 0) || (data.mediaType != 'none' && data.mediaUrl.size() >= 1))
         && data.createdAt is timestamp;
-    }
-
-    function isValidAppSettings(data) {
-      return data.keys().hasAll(['downloadUrl', 'fileName', 'updatedBy', 'updatedAt'])
-        && data.keys().hasOnly(['downloadUrl', 'fileName', 'updatedBy', 'updatedAt'])
-        && data.downloadUrl is string && data.downloadUrl.size() >= 16 && data.downloadUrl.size() <= 500
-        && data.downloadUrl.matches('^https://gofile\\.io/.*$')
-        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 120
-        && isValidId(data.updatedBy) && data.updatedBy == request.auth.uid
-        && data.updatedAt is timestamp;
     }
 
     function isValidFriendship(data) {
@@ -368,21 +354,7 @@ service cloud.firestore {
       }
     }
 
-    // 6. Public APK GoFile Download Config (Admin Write Only)
-    match /app_settings/{settingId} {
-      allow get: if isValidId(settingId) && settingId == 'apk_download';
-      allow list: if false;
-      allow create: if isAppAdmin() && isValidId(settingId) && settingId == 'apk_download'
-        && isValidAppSettings(incoming())
-        && incoming().updatedAt == request.time;
-      allow update: if isAppAdmin() && isValidId(settingId) && settingId == 'apk_download'
-        && isValidAppSettings(incoming())
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['downloadUrl', 'fileName', 'updatedBy', 'updatedAt']);
-      allow delete: if false;
-    }
-
-    // 7. Friendships (Requests & Accepted Friends)
+    // 6. Friendships (Requests & Accepted Friends)
     match /friendships/{friendshipId} {
       allow get: if isSignedIn() && isValidChatId(friendshipId)
         && (existing().u1Id == request.auth.uid || existing().u2Id == request.auth.uid);

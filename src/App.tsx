@@ -38,7 +38,6 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PostCard } from './components/PostCard';
 import { PostComposer } from './components/PostComposer';
 import { ProfileView } from './components/ProfileView';
-import { PWAInstallButton } from './components/PWAInstallButton';
 import { StoryBar } from './components/StoryBar';
 import { Tilt3DCard } from './components/Tilt3DCard';
 import { useRealtimeWS } from './hooks/useRealtimeWS';
@@ -599,7 +598,16 @@ function ProbashiMediaApp() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
+      const code = (err as { code?: string } | null)?.code || '';
+      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
+      if (code === 'auth/unauthorized-domain' || msg.includes('auth/unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname || window.location.origin : '';
+        setAuthError(
+          `Unauthorized domain (${host || 'local file'}). Add this domain in Firebase Auth -> Settings -> Authorized domains, or run from your published HTTPS URL.`
+        );
+      } else {
+        setAuthError(msg);
+      }
     }
   };
 
@@ -743,7 +751,6 @@ function ProbashiMediaApp() {
 
           {/* Zone 3: Primary Controls */}
           <div className="flex items-center gap-2 shrink-0">
-            <PWAInstallButton compactMobile />
             <button
               type="button"
               onClick={() => setDarkMode((d) => !d)}

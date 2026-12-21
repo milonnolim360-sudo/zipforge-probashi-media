@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E6BFF" />
+      <stop offset="55%" stop-color="#0852D6" />
+      <stop offset="100%" stop-color="#052E8A" />
+    </linearGradient>
+    <linearGradient id="bubble" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#DCE8FF" />
+    </linearGradient>
+    <linearGradient id="prism" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3B82F6" />
+      <stop offset="100%" stop-color="#0866FF" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <circle cx="256" cy="244" r="154" fill="url(#bubble)" />
+  <path d="M328 362 L396 404 L366 320 Z" fill="#DCE8FF" />
+  <path d="M214 166 C214 155 226 148 236 154 L334 218 C343 224 343 238 334 244 L236 308 C226 314 214 307 214 296 Z" fill="url(#prism)" />
+</svg>

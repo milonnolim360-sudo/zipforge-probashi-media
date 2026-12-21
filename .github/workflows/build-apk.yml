@@ -1,4 +1,4 @@
-name: Build probashi-media Web Debug APK
+name: Build probashi-media Web Release APK
 
 on: [push, workflow_dispatch]
 
@@ -39,8 +39,16 @@ jobs:
               if [ -f node_modules/.bin/vite ]; then npx vite build; else exit 1; fi
             fi
           fi
-      - name: Wrap & Build Debug APK
+      - name: Wrap & Build Signed Release APK
+        env:
+          ZIPFORGE_KEYSTORE_B64: ${{ secrets.ZIPFORGE_KEYSTORE_B64 }}
+          ZIPFORGE_KEYSTORE_PASS: ${{ secrets.ZIPFORGE_KEYSTORE_PASS }}
+          ZIPFORGE_KEY_ALIAS: ${{ secrets.ZIPFORGE_KEY_ALIAS }}
+          ZIPFORGE_KEY_PASS: ${{ secrets.ZIPFORGE_KEY_PASS }}
         run: |
+          echo "$ZIPFORGE_KEYSTORE_B64" | base64 -d > /tmp/zipforge-release.jks
+          export ZIPFORGE_KEYSTORE_PATH="/tmp/zipforge-release.jks"
+          export ZIPFORGE_MINIFY="false"
           if [ -d "dist" ]; then WEB_DIR="dist"; elif [ -d "build" ]; then WEB_DIR="build"; else WEB_DIR="."; fi
           npm install --legacy-peer-deps --prefer-offline --no-audit --no-fund @capacitor/core@^6 @capacitor/cli@^6 @capacitor/android@^6
           rm -f capacitor.config.json capacitor.config.ts
@@ -63,7 +71,7 @@ jobs:
           fi
           if [ ! -d "android" ]; then npx cap add android; fi
           npx cap sync android
-          python3 .zipforge/apply_android_branding.py --app-name "Probashi Media" --version-name "1.1.0" --version-code "1" --icon-path ".zipforge/app_icon.png" --fg-path ".zipforge/app_icon_fg.png" --bg-path ".zipforge/app_icon_bg.png"
+          python3 .zipforge/apply_android_branding.py --app-name "Probashi Media" --version-name "1.0.0" --version-code "1" --icon-path ".zipforge/app_icon.png" --fg-path ".zipforge/app_icon_fg.png" --bg-path ".zipforge/app_icon_bg.png"
           mkdir -p ~/.gradle/init.d
           cp .zipforge/zipforge_init.gradle ~/.gradle/init.d/zipforge-customize.gradle
           printf "org.gradle.caching=true\norg.gradle.parallel=true\nandroid.useAndroidX=true\nandroid.enableJetifier=true\nandroid.suppressUnsupportedCompileSdk=34,35,36\norg.gradle.jvmargs=-Xmx3g -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8\n" >> ~/.gradle/gradle.properties
@@ -74,7 +82,7 @@ jobs:
           set -o pipefail
           BUILD_OK=0
           for ATTEMPT in 1 2 3; do
-            if ./gradlew assembleDebug --no-daemon --build-cache --console=plain 2>&1 | tee /tmp/zipforge_build.log; then
+            if ./gradlew assembleRelease --no-daemon --build-cache --console=plain 2>&1 | tee /tmp/zipforge_build.log; then
               BUILD_OK=1
               break
             fi
@@ -91,4 +99,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: probashi-media-apk
-          path: 'android/app/build/outputs/apk/debug/*.apk'
+          path: 'android/app/build/outputs/apk/release/*.apk'

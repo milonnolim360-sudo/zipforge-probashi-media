@@ -1633,6 +1633,149 @@ def heal_missing_dependencies(log_text):
                 pass
     return fixed_any
 
+GRADLE_KNOWN_IDENTIFIERS = [
+    "rootProject", "buildscript", "allprojects", "subprojects",
+    "dependencies", "repositories", "configurations", "taskGraph",
+    "tasks", "project", "gradle", "plugins", "ext", "register",
+    "allTasks", "buildDir", "evaluationDependsOn",
+]
+
+def heal_gradle_truncated_identifiers(log_text):
+    # A Gradle build file can arrive with the leading character of a token
+    # eaten: "rootProject" shows up as "ootProject" and Gradle dies with
+    # "Could not get unknown property 'ootProject'", or "tasks" as "asks"
+    # with "Cannot get property 'asks' on null object". Proven cause in the
+    # wild (2026-12-01, a generated Flutter project): the generator wrote
+    # the two-character escape "\r" where a newline + the letter 'r'
+    # belonged, and "\t" for newline + 't', fusing lines and eating the
+    # letters. Restore a known Gradle identifier wherever its
+    # one-letter-shorter tail appears as a bare token.
+    names = set(re.findall(r"Could not get unknown property '([A-Za-z_][A-Za-z0-9_]*)'", log_text))
+    names |= set(re.findall(r"Cannot get property '([A-Za-z_][A-Za-z0-9_]*)' on null object", log_text))
+    if not names:
+        return False
+    tails = {}
+    for ident in GRADLE_KNOWN_IDENTIFIERS:
+        if ident[1:] in names:
+            tails[ident[1:]] = ident
+    if not tails:
+        return False
+    fixed_any = False
+    for root, dirs, files in os.walk("."):
+        dirs[:] = [d for d in dirs if d not in {".git", ".gradle", "build", "node_modules", ".zipforge"}]
+        for fn in files:
+            if fn not in ("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"):
+                continue
+            gp = os.path.join(root, fn)
+            try:
+                with open(gp, "r", encoding="utf-8", errors="ignore") as f:
+                    txt = f.read()
+            except Exception:
+                continue
+            new_txt = txt
+            for tail, full in tails.items():
+                new_txt = re.sub(r"(?<![A-Za-z0-9_.])" + re.escape(tail) + r"\b", full, new_txt)
+            if new_txt != txt:
+                try:
+                    with open(gp, "w", encoding="utf-8") as f:
+                        f.write(new_txt)
+                    print(f"Auto-Heal: Restored truncated Gradle identifier(s) {sorted(tails.values())} in {gp}")
+                    fixed_any = True
+                except Exception:
+                    pass
+    return fixed_any
+
+def _ver3(s):
+    parts = []
+    for chunk in str(s).split("."):
+        digits = ""
+        for ch in chunk:
+            if ch.isdigit():
+                digits += ch
+            else:
+                break
+        parts.append(int(digits) if digits else 0)
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts[:3])
+
+def heal_flutter_toolchain_versions(log_text):
+    # Flutter's version checker states the exact floor it wants, e.g.
+    # "Your project's Gradle version (8.7.0) is lower than Flutter's minimum
+    # supported version of 9.3.1" — and the same shape for the Android
+    # Gradle Plugin and the Kotlin Gradle Plugin. Patch the project's pins
+    # to the stated minimum so the NEXT attempt passes that check, whatever
+    # Flutter version the CI happens to have installed that day.
+    jobs = []
+    m = re.search(r"Gradle version \([0-9.]+\) is lower than Flutter's minimum supported version of ([0-9.]+)", log_text)
+    if m:
+        jobs.append(("gradle", m.group(1)))
+    m = re.search(r"Android Gradle Plugin version \([0-9.]+\) is lower than Flutter's minimum supported version of ([0-9.]+)", log_text)
+    if m:
+        jobs.append(("agp", m.group(1)))
+    if re.search(r"requires a newer version of the Kotlin Gradle plugin", log_text) or re.search(r"Kotlin (?:Gradle Plugin )?version \([0-9.]+\) is lower than Flutter's minimum supported version of ([0-9.]+)", log_text):
+        mk = re.search(r"Kotlin (?:Gradle Plugin )?version \([0-9.]+\) is lower than Flutter's minimum supported version of ([0-9.]+)", log_text)
+        jobs.append(("kotlin", mk.group(1) if mk else "2.4.20"))
+    if not jobs:
+        return False
+    fixed_any = False
+    for kind, target in jobs:
+        if kind == "gradle":
+            for root, dirs, files in os.walk("."):
+                dirs[:] = [d for d in dirs if d not in {".git", ".gradle", "build", "node_modules", ".zipforge"}]
+                if "gradle-wrapper.properties" in files:
+                    wp = os.path.join(root, "gradle-wrapper.properties")
+                    try:
+                        with open(wp, "r", encoding="utf-8", errors="ignore") as f:
+                            wtxt = f.read()
+                        mm = re.search(r"gradle-([0-9][0-9A-Za-z.\-]*?)-(bin|all)\.zip", wtxt)
+                        if mm and _ver3(mm.group(1)) < _ver3(target):
+                            wtxt = wtxt[:mm.start(1)] + target + wtxt[mm.end(1):]
+                            with open(wp, "w", encoding="utf-8") as f:
+                                f.write(wtxt)
+                            print("Auto-Heal: Raised Gradle wrapper to Flutter minimum " + target)
+                            fixed_any = True
+                    except Exception:
+                        pass
+        else:
+            ids = ("com.android.application", "com.android.tools.build:gradle") if kind == "agp" else ("org.jetbrains.kotlin.android", "org.jetbrains.kotlin:kotlin-gradle-plugin")
+            for root, dirs, files in os.walk("."):
+                dirs[:] = [d for d in dirs if d not in {".git", ".gradle", "build", "node_modules", ".zipforge"}]
+                for fn in files:
+                    if fn not in ("settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts"):
+                        continue
+                    gp = os.path.join(root, fn)
+                    try:
+                        with open(gp, "r", encoding="utf-8", errors="ignore") as f:
+                            ctxt = f.read()
+                    except Exception:
+                        continue
+                    orig = ctxt
+                    for pid in ids:
+                        pat = re.compile(r"(id\s*\(?\s*[\"']" + re.escape(pid) + r"[\"']\s*\)?\s*version\s*[\"'])([0-9][0-9A-Za-z.\-]*)[\"']")
+                        mm = pat.search(ctxt)
+                        if mm and _ver3(mm.group(2)) < _ver3(target):
+                            ctxt = ctxt[:mm.start(2)] + target + ctxt[mm.end(2):]
+                            break
+                        pat2 = re.compile(r"(classpath\s*\(?\s*[\"']" + re.escape(pid) + r":)([0-9][0-9A-Za-z.\-]*)[\"']")
+                        mm2 = pat2.search(ctxt)
+                        if mm2 and _ver3(mm2.group(2)) < _ver3(target):
+                            ctxt = ctxt[:mm2.start(2)] + target + ctxt[mm2.end(2):]
+                            break
+                    if kind == "kotlin":
+                        mm3 = re.search(r"(kotlin_version\s*=\s*[\"'])([0-9][0-9A-Za-z.\-]*)[\"']", ctxt)
+                        if mm3 and _ver3(mm3.group(2)) < _ver3(target):
+                            ctxt = ctxt[:mm3.start(2)] + target + ctxt[mm3.end(2):]
+                    if ctxt != orig:
+                        try:
+                            with open(gp, "w", encoding="utf-8") as f:
+                                f.write(ctxt)
+                            print("Auto-Heal: Raised " + kind + " pin to Flutter minimum " + target + " in " + gp)
+                            fixed_any = True
+                        except Exception:
+                            pass
+    return fixed_any
+
 def main():
     if len(sys.argv) < 2 or not os.path.isfile(sys.argv[1]):
         sys.exit(1)
@@ -1641,6 +1784,10 @@ def main():
 
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     fixed = False
+    if heal_gradle_truncated_identifiers(log_text):
+        fixed = True
+    if heal_flutter_toolchain_versions(log_text):
+        fixed = True
     if heal_missing_android_sdk(log_text):
         fixed = True
     if heal_unresolved_kotlin_symbols(log_text):

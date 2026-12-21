@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowRight, MessageCircle, ShieldCheck, Video } from 'lucide-react';
-import { PWAInstallButton } from './PWAInstallButton';
+import { ArrowRight, MessageCircle, PhoneCall, Video } from 'lucide-react';
 import { Tilt3DCard } from './Tilt3DCard';
 
 interface LoginScreenProps {
@@ -38,7 +37,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             Probashi Media
           </span>
         </div>
-        <PWAInstallButton compactMobile />
       </header>
 
       <main className="w-full max-w-6xl mx-auto px-6 py-8 lg:py-12 grid grid-cols-1 lg:grid-cols-2 gap-10 items-center">
@@ -82,12 +80,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </p>
             </div>
             <div className="card-3d rounded-2xl p-4">
-              <ShieldCheck className="w-5 h-5 text-[#0866FF]" />
+              <PhoneCall className="w-5 h-5 text-[#0866FF]" />
               <p className="mt-2 text-sm font-semibold text-slate-900 dark:text-white">
-                Installable App
+                Voice &amp; Video Calls
               </p>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Home-screen PWA ready
+                Call &amp; add friends live
               </p>
             </div>
           </div>

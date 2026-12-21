@@ -137,7 +137,7 @@ def applyZipForgeAndroidConfig = { androidExt ->
                         (m.matches() && new File(f, 'android.jar').isFile()) ? (m[0][1] as int) : null
                     }?.findAll { it != null }
                     if (nums && !nums.isEmpty()) {
-                        chosen = nums.contains(35) ? 35 : (nums.contains(34) ? 34 : nums.max())
+                        chosen = nums.contains(36) ? 36 : (nums.contains(35) ? 35 : (nums.contains(34) ? 34 : nums.max()))
                     }
                 }
             }
@@ -145,6 +145,32 @@ def applyZipForgeAndroidConfig = { androidExt ->
                 try { androidExt.compileSdkVersion(chosen) } catch (ignored2) {}
             }
         }
+    } catch (ignored) {}
+    try {
+        def playTarget = 36
+        def curCompile2 = null
+        try { curCompile2 = androidExt.compileSdk } catch (ignored) {}
+        if (curCompile2 != null && (curCompile2 as int) >= 34 && (curCompile2 as int) < playTarget) {
+            def sdkHome3 = System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT')
+            def has36 = false
+            if (sdkHome3) {
+                has36 = new File(sdkHome3, 'platforms/android-36/android.jar').isFile()
+            }
+            if (has36) {
+                try { androidExt.compileSdk = playTarget } catch (ignored) {
+                    try { androidExt.compileSdkVersion(playTarget) } catch (ignored2) {}
+                }
+            }
+        }
+        try {
+            def curTargetSdk = null
+            try { curTargetSdk = androidExt.defaultConfig.targetSdk } catch (ignored) {}
+            if (curTargetSdk == null || (curTargetSdk as int) < playTarget) {
+                try { androidExt.defaultConfig.targetSdk = playTarget } catch (ignored) {
+                    try { androidExt.defaultConfig.targetSdkVersion(playTarget) } catch (ignored2) {}
+                }
+            }
+        } catch (ignored) {}
     } catch (ignored) {}
     try {
         def jvmMajor = 17
@@ -162,9 +188,26 @@ def applyZipForgeAndroidConfig = { androidExt ->
     } catch (ignored) {}
     try { androidExt.defaultConfig.applicationId = 'com.zipforge.probashimedia' } catch (ignored) {}
     try { androidExt.defaultConfig.versionCode = 1 } catch (ignored) {}
-    try { androidExt.defaultConfig.versionName = '1.1.0' } catch (ignored) {}
+    try { androidExt.defaultConfig.versionName = '1.0.0' } catch (ignored) {}
     try { androidExt.lint.abortOnError = false; androidExt.lint.checkReleaseBuilds = false } catch (ignored) {}
     try { androidExt.lintOptions.abortOnError = false; androidExt.lintOptions.checkReleaseBuilds = false } catch (ignored) {}
+    def ksPath = System.getenv('ZIPFORGE_KEYSTORE_PATH')
+    if (ksPath != null && !ksPath.trim().isEmpty()) {
+        def ksFile = new File(ksPath)
+        if (ksFile.exists()) {
+            def sc = androidExt.signingConfigs.maybeCreate('zipforgeRelease')
+            sc.storeFile = ksFile
+            sc.storePassword = System.getenv('ZIPFORGE_KEYSTORE_PASS')
+            sc.keyAlias = System.getenv('ZIPFORGE_KEY_ALIAS')
+            sc.keyPassword = System.getenv('ZIPFORGE_KEY_PASS')
+            def relBt = androidExt.buildTypes.findByName('release')
+            if (relBt != null) {
+                relBt.signingConfig = sc
+                try { if (!false) relBt.shrinkResources = false } catch (ignored) {}
+                try { relBt.minifyEnabled = false } catch (ignored) {}
+            }
+        }
+    }
 }
 
 allprojects { proj ->

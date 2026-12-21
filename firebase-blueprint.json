@@ -398,35 +398,6 @@
         "createdAt"
       ]
     },
-    "AppDownloadConfig": {
-      "title": "AppDownloadConfig",
-      "description": "Public GoFile APK download link configuration.",
-      "type": "object",
-      "properties": {
-        "downloadUrl": {
-          "type": "string",
-          "minLength": 16,
-          "maxLength": 500,
-          "pattern": "^https://gofile\\.io/.*$"
-        },
-        "fileName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 120
-        },
-        "updatedBy": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["downloadUrl", "fileName", "updatedBy", "updatedAt"]
-    },
     "Friendship": {
       "title": "Friendship",
       "description": "Friend request or accepted friendship between two users.",
@@ -508,10 +479,6 @@
     "/chats/{chatId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Real-time Messenger messages belonging to a chat thread."
-    },
-    "/app_settings/{settingId}": {
-      "schema": { "$ref": "#/entities/AppDownloadConfig" },
-      "description": "Public APK GoFile download link configuration."
     },
     "/friendships/{friendshipId}": {
       "schema": { "$ref": "#/entities/Friendship" },

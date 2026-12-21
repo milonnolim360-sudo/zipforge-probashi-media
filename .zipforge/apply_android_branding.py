@@ -176,7 +176,9 @@ def apply_safe_area_fix(main_dir):
                 src = f.read()
         except Exception:
             continue
-        if "BridgeActivity" not in src or "ZipForgeSafeArea" in src:
+        if "BridgeActivity" not in src:
+            continue
+        if "ZipForgeBarStyle" in src:
             continue
         try:
             patched = patch_main_activity_safe_area(src)
@@ -189,9 +191,38 @@ def apply_safe_area_fix(main_dir):
                 print("ZipForgeSafeArea: safe-area padding added to", path)
             except Exception:
                 pass
+        else:
+            # A Capacitor MainActivity we could not patch means the
+            # finished app WILL slide under the status bar on
+            # Android 15+ — never let that pass silently.
+            print("::warning::ZipForgeSafeArea: could NOT patch", path,
+                  "- web content may slide under the status bar")
 
 
 def patch_main_activity_safe_area(src):
+    if "ZipForgeSafeArea" in src and "ZipForgeBarStyle" not in src:
+        # An older ZipForge build already patched this file with an
+        # earlier safe-area method (the padding-based one, which
+        # some WebViews ignore when laying out the page, or the
+        # margin-based one without system-bar styling). Strip the
+        # old method and the imports it added, then fall through
+        # and apply the current version below. Fail loud (None) if
+        # the old method cannot be removed cleanly.
+        src = re.sub(
+            r"    // ZipForgeSafeArea.*?^    \}\n",
+            "",
+            src,
+            flags=re.DOTALL | re.MULTILINE,
+        )
+        for imp in (
+            "import android.os.Bundle;",
+            "import androidx.core.graphics.Insets;",
+            "import androidx.core.view.ViewCompat;",
+            "import androidx.core.view.WindowInsetsCompat;",
+        ):
+            src = src.replace(imp + "\n", "")
+        if "void zipForgeApplySafeArea()" in src:
+            return None
     imports = (
         "import android.os.Bundle;\n"
         "import androidx.core.graphics.Insets;\n"
@@ -201,17 +232,117 @@ def patch_main_activity_safe_area(src):
     method = (
         "\n"
         "    // ZipForgeSafeArea: keep web content clear of the status\n"
-        "    // bar and navigation bar on edge-to-edge Android versions\n"
-        "    // by padding the WebView with the system-bar insets.\n"
+        "    // bar and navigation bar on edge-to-edge Android versions.\n"
+        "    // The system-bar insets are applied as the WebView's\n"
+        "    // MARGINS, shrinking the WebView itself: some WebViews\n"
+        "    // ignore padding when laying out the page, but margins\n"
+        "    // always shrink the viewport the page is laid out in.\n"
+        "    // The listener sits on the decor view so it receives the\n"
+        "    // insets even if a view in between consumes them first.\n"
+        "    // ZipForgeBarStyle: the strips the margins expose show\n"
+        "    // the window background, so colour them from the site\n"
+        "    // itself (theme-color meta, else the page background)\n"
+        "    // and keep the bar icons readable on that colour.\n"
         "    private void zipForgeApplySafeArea() {\n"
-        "        ViewCompat.setOnApplyWindowInsetsListener(\n"
-        "            getBridge().getWebView(),\n"
-        "            (v, insets) -> {\n"
-        "                Insets bars = insets.getInsets(\n"
-        "                    WindowInsetsCompat.Type.systemBars());\n"
-        "                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);\n"
-        "                return WindowInsetsCompat.CONSUMED;\n"
-        "            });\n"
+        "        try {\n"
+        "            final android.webkit.WebView webView = getBridge().getWebView();\n"
+        "            if (webView == null) {\n"
+        "                return;\n"
+        "            }\n"
+        "            final android.view.View root = getWindow().getDecorView();\n"
+        "            ViewCompat.setOnApplyWindowInsetsListener(\n"
+        "                root,\n"
+        "                (v, insets) -> {\n"
+        "                    Insets bars = insets.getInsets(\n"
+        "                        WindowInsetsCompat.Type.systemBars());\n"
+        "                    android.view.ViewGroup.LayoutParams lp =\n"
+        "                        webView.getLayoutParams();\n"
+        "                    if (lp instanceof android.view.ViewGroup.MarginLayoutParams) {\n"
+        "                        android.view.ViewGroup.MarginLayoutParams mlp =\n"
+        "                            (android.view.ViewGroup.MarginLayoutParams) lp;\n"
+        "                        if (mlp.leftMargin != bars.left\n"
+        "                                || mlp.topMargin != bars.top\n"
+        "                                || mlp.rightMargin != bars.right\n"
+        "                                || mlp.bottomMargin != bars.bottom) {\n"
+        "                            mlp.setMargins(bars.left, bars.top, bars.right, bars.bottom);\n"
+        "                            webView.setLayoutParams(mlp);\n"
+        "                        }\n"
+        "                    } else {\n"
+        "                        webView.setPadding(bars.left, bars.top, bars.right, bars.bottom);\n"
+        "                    }\n"
+        "                    return insets;\n"
+        "                });\n"
+        "            final int[] barColorBox = new int[] {\n"
+        "                android.graphics.Color.WHITE };\n"
+        "            try {\n"
+        "                android.graphics.drawable.Drawable wbg =\n"
+        "                    webView.getBackground();\n"
+        "                if (wbg instanceof android.graphics.drawable.ColorDrawable) {\n"
+        "                    int wc = ((android.graphics.drawable.ColorDrawable) wbg)\n"
+        "                        .getColor();\n"
+        "                    if (android.graphics.Color.alpha(wc) >= 255) {\n"
+        "                        barColorBox[0] = wc;\n"
+        "                    }\n"
+        "                }\n"
+        "            } catch (Exception ignored) {\n"
+        "            }\n"
+        "            final Runnable barApply = new Runnable() {\n"
+        "                @Override\n"
+        "                public void run() {\n"
+        "                    try {\n"
+        "                        int c = barColorBox[0];\n"
+        "                        getWindow().setBackgroundDrawable(\n"
+        "                            new android.graphics.drawable.ColorDrawable(c));\n"
+        "                        double lum = (0.299 * android.graphics.Color.red(c)\n"
+        "                            + 0.587 * android.graphics.Color.green(c)\n"
+        "                            + 0.114 * android.graphics.Color.blue(c)) / 255.0;\n"
+        "                        androidx.core.view.WindowInsetsControllerCompat ctl =\n"
+        "                            ViewCompat.getWindowInsetsController(root);\n"
+        "                        if (ctl != null) {\n"
+        "                            ctl.setAppearanceLightStatusBars(lum > 0.5);\n"
+        "                            ctl.setAppearanceLightNavigationBars(lum > 0.5);\n"
+        "                        }\n"
+        "                    } catch (Exception ignored) {\n"
+        "                    }\n"
+        "                }\n"
+        "            };\n"
+        "            barApply.run();\n"
+        "            final String barJs = \"(function(){function hex(c){if(!c)return '';var a=c.replace('rgb(','').replace('rgba(','').replace(')','').split(',');if(a.length<3)return '';if(a.length>3&&parseFloat(a[3])==0)return '';function h(n){var s=parseInt(n,10).toString(16);return s.length<2?'0'+s:s;}return '#'+h(a[0])+h(a[1])+h(a[2]);}var m=document.querySelector('meta[name=theme-color]');if(m&&m.content){var mx=hex(m.content);if(mx)return mx;return m.content;}var b=document.body?getComputedStyle(document.body).backgroundColor:'';var x=hex(b);if(x)return x;var d=document.documentElement?getComputedStyle(document.documentElement).backgroundColor:'';return hex(d);})()\";\n"
+        "            final Runnable barSampler = new Runnable() {\n"
+        "                @Override\n"
+        "                public void run() {\n"
+        "                    try {\n"
+        "                        webView.evaluateJavascript(barJs, value -> {\n"
+        "                            try {\n"
+        "                                if (value == null) {\n"
+        "                                    return;\n"
+        "                                }\n"
+        "                                String hex = value.trim();\n"
+        "                                if (hex.length() > 1\n"
+        "                                        && hex.charAt(0) == 34) {\n"
+        "                                    hex = hex.substring(\n"
+        "                                        1, hex.length() - 1);\n"
+        "                                }\n"
+        "                                if (hex.length() < 4) {\n"
+        "                                    return;\n"
+        "                                }\n"
+        "                                barColorBox[0] =\n"
+        "                                    android.graphics.Color.parseColor(hex);\n"
+        "                                barApply.run();\n"
+        "                            } catch (Exception ignored) {\n"
+        "                            }\n"
+        "                        });\n"
+        "                    } catch (Exception ignored) {\n"
+        "                    }\n"
+        "                }\n"
+        "            };\n"
+        "            webView.postDelayed(barSampler, 1200);\n"
+        "            webView.postDelayed(barSampler, 3500);\n"
+        "            webView.postDelayed(barSampler, 7000);\n"
+        "            webView.postDelayed(barSampler, 15000);\n"
+        "            ViewCompat.requestApplyInsets(root);\n"
+        "        } catch (Exception ignored) {\n"
+        "        }\n"
         "    }\n"
     )
     imp_matches = list(re.finditer(r"(?m)^import [^;]+;\s*$", src))
@@ -770,6 +901,210 @@ def manifest_has_real_icon(mf, res_dir):
     return False
 
 
+FLUTTER_MIN_GRADLE = (9, 3, 1)
+FLUTTER_TARGET_GRADLE = "9.5.0"
+FLUTTER_MIN_AGP = (9, 1, 1)
+FLUTTER_TARGET_AGP = "9.3.1"
+FLUTTER_MIN_KOTLIN = (2, 4, 10)
+FLUTTER_TARGET_KOTLIN = "2.4.20"
+
+def _ver_tuple(s):
+    parts = []
+    for chunk in str(s).split("."):
+        digits = ""
+        for ch in chunk:
+            if ch.isdigit():
+                digits += ch
+            else:
+                break
+        parts.append(int(digits) if digits else 0)
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts[:3])
+
+def _bump_plugin_version(txt, plugin_ids, minimum, target):
+    # Handles both Kotlin DSL:  id("x") version "1.2.3"
+    # and Groovy DSL:           id 'x' version '1.2.3'
+    # plus legacy classpath:   classpath 'x:1.2.3' / classpath("x:1.2.3")
+    for pid in plugin_ids:
+        pat = re.compile(r"(id\s*\(?\s*[\"']" + re.escape(pid) + r"[\"']\s*\)?\s*version\s*[\"'])([0-9][0-9A-Za-z.\-]*)[\"']")
+        m = pat.search(txt)
+        if m and _ver_tuple(m.group(2)) < minimum:
+            txt = txt[:m.start(2)] + target + txt[m.end(2):]
+            return txt, True
+        pat2 = re.compile(r"(classpath\s*\(?\s*[\"']" + re.escape(pid) + r":)([0-9][0-9A-Za-z.\-]*)[\"']")
+        m2 = pat2.search(txt)
+        if m2 and _ver_tuple(m2.group(2)) < minimum:
+            txt = txt[:m2.start(2)] + target + txt[m2.end(2):]
+            return txt, True
+    return txt, False
+
+def align_flutter_toolchain():
+    # The CI installs the LATEST stable Flutter, whose flutter-gradle-plugin
+    # refuses old project toolchains ("Your project's Gradle version (8.7.0)
+    # is lower than Flutter's minimum supported version of 9.3.1"). Most
+    # uploaded Flutter projects are older templates, so align the three
+    # version pins (Gradle wrapper, AGP, Kotlin plugin) to the current
+    # Flutter template values BEFORE the first build attempt instead of
+    # discovering them one failed attempt at a time.
+    if not os.path.isfile("pubspec.yaml"):
+        return
+    android_dir = "android"
+    if not os.path.isdir(android_dir):
+        return
+    # 1. Gradle wrapper
+    wp = os.path.join(android_dir, "gradle", "wrapper", "gradle-wrapper.properties")
+    if os.path.isfile(wp):
+        try:
+            with open(wp, "r", encoding="utf-8", errors="ignore") as f:
+                wtxt = f.read()
+            m = re.search(r"gradle-([0-9][0-9A-Za-z.\-]*?)-(bin|all)\.zip", wtxt)
+            if m and _ver_tuple(m.group(1)) < FLUTTER_MIN_GRADLE:
+                wtxt = wtxt[:m.start(1)] + FLUTTER_TARGET_GRADLE + wtxt[m.end(1):]
+                with open(wp, "w", encoding="utf-8") as f:
+                    f.write(wtxt)
+                print("ZipForge: aligned Gradle wrapper " + m.group(1) + " -> " + FLUTTER_TARGET_GRADLE + " (Flutter minimum)")
+        except Exception:
+            pass
+    # 2. AGP + Kotlin plugin pins (settings first, then legacy root build file)
+    for cand in (os.path.join(android_dir, "settings.gradle.kts"),
+                 os.path.join(android_dir, "settings.gradle"),
+                 os.path.join(android_dir, "build.gradle"),
+                 os.path.join(android_dir, "build.gradle.kts")):
+        if not os.path.isfile(cand):
+            continue
+        try:
+            with open(cand, "r", encoding="utf-8", errors="ignore") as f:
+                ctxt = f.read()
+        except Exception:
+            continue
+        ctxt, did_agp = _bump_plugin_version(ctxt, ("com.android.application", "com.android.tools.build:gradle"), FLUTTER_MIN_AGP, FLUTTER_TARGET_AGP)
+        if did_agp:
+            print("ZipForge: aligned Android Gradle Plugin -> " + FLUTTER_TARGET_AGP + " in " + cand)
+        ctxt, did_k = _bump_plugin_version(ctxt, ("org.jetbrains.kotlin.android", "org.jetbrains.kotlin:kotlin-gradle-plugin"), FLUTTER_MIN_KOTLIN, FLUTTER_TARGET_KOTLIN)
+        if did_k:
+            print("ZipForge: aligned Kotlin Gradle Plugin -> " + FLUTTER_TARGET_KOTLIN + " in " + cand)
+        if did_agp or did_k:
+            try:
+                with open(cand, "w", encoding="utf-8") as f:
+                    f.write(ctxt)
+            except Exception:
+                pass
+    # Legacy ext.kotlin_version in the root build file
+    root_bg = os.path.join(android_dir, "build.gradle")
+    if os.path.isfile(root_bg):
+        try:
+            with open(root_bg, "r", encoding="utf-8", errors="ignore") as f:
+                rtxt = f.read()
+            m = re.search(r"(kotlin_version\s*=\s*[\"'])([0-9][0-9A-Za-z.\-]*)[\"']", rtxt)
+            if m and _ver_tuple(m.group(2)) < FLUTTER_MIN_KOTLIN:
+                rtxt = rtxt[:m.start(2)] + FLUTTER_TARGET_KOTLIN + rtxt[m.end(2):]
+                with open(root_bg, "w", encoding="utf-8") as f:
+                    f.write(rtxt)
+                print("ZipForge: aligned ext.kotlin_version -> " + FLUTTER_TARGET_KOTLIN)
+        except Exception:
+            pass
+    # 3. AGP 9 turns on built-in Kotlin + the new DSL by default, which
+    # breaks projects still applying the kotlin-android plugin. Flutter's
+    # own current templates ship both opt-outs; add whichever is missing.
+    props_path = os.path.join(android_dir, "gradle.properties")
+    try:
+        ptxt = ""
+        if os.path.isfile(props_path):
+            with open(props_path, "r", encoding="utf-8", errors="ignore") as f:
+                ptxt = f.read()
+        add = ""
+        if "android.builtInKotlin" not in ptxt:
+            add += "android.builtInKotlin=false\n"
+        if "android.newDsl" not in ptxt:
+            add += "android.newDsl=false\n"
+        if add:
+            with open(props_path, "a", encoding="utf-8") as f:
+                if ptxt and not ptxt.endswith("\n"):
+                    f.write("\n")
+                f.write(add)
+            print("ZipForge: added AGP 9 opt-out flags to android/gradle.properties")
+    except Exception:
+        pass
+
+TEXT_FILE_EXTS = {".gradle", ".kts", ".properties", ".yaml", ".yml", ".kt", ".java", ".xml", ".dart", ".json", ".toml", ".txt", ".md"}
+
+def normalize_stray_line_endings():
+    # Some project generators write text files where a newline + the next
+    # line's first letter got fused into a single escape byte (\r or \t),
+    # joining two statements onto one line and mangling the next token.
+    # A lone \r (not part of \r\n) is never a legitimate line ending in
+    # these file types on any modern toolchain — turn it back into a real
+    # newline so Gradle sees the statement structure the author intended.
+    # (The eaten letter itself is restored by the auto-heal identifier
+    # rule if the build still trips over the shortened token.)
+    for root, dirs, files in os.walk("."):
+        dirs[:] = [d for d in dirs if d not in {".git", ".gradle", "build", "node_modules", ".zipforge", ".dart_tool"}]
+        for fn in files:
+            if os.path.splitext(fn)[1].lower() not in TEXT_FILE_EXTS:
+                continue
+            fp = os.path.join(root, fn)
+            try:
+                with open(fp, "rb") as f:
+                    data = f.read()
+            except Exception:
+                continue
+            if b"\r" not in data:
+                continue
+            fixed = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+            if fixed != data:
+                try:
+                    with open(fp, "wb") as f:
+                        f.write(fixed)
+                    print("ZipForge: normalized stray CR line endings in " + fp)
+                except Exception:
+                    pass
+
+def ensure_manifest_permissions(manifest_paths):
+    # Some Android APIs refuse to run unless the manifest declares a
+    # normal-level permission, and generated projects routinely forget it:
+    # an AuraWall build shipped without SET_WALLPAPER, so its Set button
+    # failed on the phone with a SecurityException even though the app
+    # itself was fine. When the code provably uses such an API, add the
+    # matching permission to the app manifest before building. The rule
+    # set stays deliberately tiny and evidence-based: a permission is
+    # only added when the API that requires it is right there in the
+    # project's own sources.
+    uses_wallpaper_manager = False
+    for root, dirs, files in os.walk("."):
+        dirs[:] = [d for d in dirs if d not in {".git", ".gradle", "build", "node_modules", ".zipforge", ".dart_tool"}]
+        for fn in files:
+            if os.path.splitext(fn)[1].lower() not in {".kt", ".java"}:
+                continue
+            try:
+                with open(os.path.join(root, fn), "r", encoding="utf-8", errors="ignore") as f:
+                    src = f.read()
+            except Exception:
+                continue
+            if "WallpaperManager" in src:
+                uses_wallpaper_manager = True
+    if not uses_wallpaper_manager:
+        return
+    for mf in manifest_paths:
+        try:
+            with open(mf, "r", encoding="utf-8", errors="ignore") as f:
+                txt = f.read()
+        except Exception:
+            continue
+        if "android.permission.SET_WALLPAPER" in txt:
+            continue
+        m = re.search(r"<manifest\b[^>]*>", txt)
+        if not m:
+            continue
+        insert = '\n    <uses-permission android:name="android.permission.SET_WALLPAPER" />'
+        txt = txt[:m.end()] + insert + txt[m.end():]
+        try:
+            with open(mf, "w", encoding="utf-8") as f:
+                f.write(txt)
+            print("ZipForge: added missing android.permission.SET_WALLPAPER to " + mf + " (project code uses WallpaperManager)")
+        except Exception:
+            pass
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--app-name", required=True)
@@ -781,6 +1116,8 @@ def main():
     args = p.parse_args()
 
     sanitize_common_compose_typos()
+    normalize_stray_line_endings()
+    align_flutter_toolchain()
 
     has_icon = bool(args.icon_path) and os.path.isfile(args.icon_path)
     auto_icon = ""
@@ -821,6 +1158,7 @@ def main():
             app_manifests.append(mf)
 
     target_manifests = app_manifests if app_manifests else manifest_candidates[:1]
+    ensure_manifest_permissions(target_manifests)
     for mf in target_manifests:
         main_dir = os.path.dirname(mf)
         res_dir = os.path.join(main_dir, "res")
